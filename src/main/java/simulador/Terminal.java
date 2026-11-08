@@ -2,6 +2,7 @@ package simulador;
 
 import java.util.List;
 import java.util.Scanner;
+import java.time.format.DateTimeFormatter;
 
 class Terminal {
     private final SistemaArquivos sistema;
@@ -38,6 +39,16 @@ class Terminal {
             case "cat" -> cat(args);
             case "update" -> { exigir(args, 3); arquivos.update(args[1], parseTamanho(args[2])); }
             case "fs_status" -> status();
+            case "io_queue" -> mostrarFilaIO();
+            case "schedule" -> escalonar();
+            case "raid_status" -> statusRaid();
+            case "fail_disk" -> {
+                exigir(args, 2);
+                int numeroDisco = parseInteiro(args[1]);
+                sistema.getGerenciadorIO().falharDisco(numeroDisco);
+                System.out.println("Disco " + numeroDisco + " marcado como indisponível.");
+            }
+            case "recover" -> recuperar();
             default -> throw new IllegalArgumentException("Comando desconhecido. Digite 'help'.");
         }
     }
@@ -69,7 +80,47 @@ class Terminal {
     }
     private void cat(String[] args) {
         exigir(args, 2); Arquivo arquivo = arquivos.arquivo(args[1]);
+        int discoOrigem = sistema.getGerenciadorIO().ler(arquivo);
+        System.out.println("Leitura atendida pelo disco " + discoOrigem + ".");
         System.out.println("[Conteúdo simulado de " + arquivo.getNome() + "; tamanho " + sistema.formatarTamanho(arquivo.getINode().getTamanhoBytes()) + "]");
+    }
+    private void mostrarFilaIO() {
+        List<RequisicaoIO> fila = sistema.getGerenciadorIO().getFila();
+        if (fila.isEmpty()) { System.out.println("Fila de E/S vazia."); return; }
+        DateTimeFormatter formato = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss");
+        for (int i = 0; i < fila.size(); i++) {
+            RequisicaoIO requisicao = fila.get(i);
+            System.out.printf("%d. %s | %s | trilha %d | %s | %s%n", i + 1,
+                    requisicao.getTipo(), requisicao.getArquivo().getNome(), requisicao.getTrilha(),
+                    sistema.formatarTamanho(requisicao.getTamanho()), formato.format(requisicao.getHorarioCriacao()));
+        }
+    }
+    private void escalonar() {
+        GerenciadorIO io = sistema.getGerenciadorIO();
+        int inicial = io.getPosicaoCabeca();
+        EscalonadorFCFS.Resultado resultado = io.escalonar();
+        System.out.println("Posição inicial: " + inicial);
+        System.out.println("Fila:");
+        for (RequisicaoIO requisicao : resultado.requisicoes()) System.out.println(requisicao.getTrilha());
+        StringBuilder percurso = new StringBuilder(String.valueOf(inicial));
+        for (RequisicaoIO requisicao : resultado.requisicoes()) percurso.append(" -> ").append(requisicao.getTrilha());
+        System.out.println("Atendimento: " + percurso);
+        System.out.println("Total de movimento: " + resultado.movimentoTotal() + " trilhas");
+    }
+    private void statusRaid() {
+        GerenciadorIO io = sistema.getGerenciadorIO();
+        System.out.println("RAID ativo: RAID 1");
+        System.out.println("Quantidade de discos: " + io.getDiscos().size());
+        for (DiscoFisico disco : io.getDiscos())
+            System.out.printf("Disco %d: %s (%d arquivos espelhados)%n", disco.getNumero(),
+                    disco.isDisponivel() ? "DISPONÍVEL" : "INDISPONÍVEL", disco.quantidadeArquivos());
+    }
+    private void recuperar() {
+        int quantidade = sistema.getGerenciadorIO().recuperarDiscos();
+        System.out.println("Discos recuperados: " + quantidade);
+        System.out.println("Arquivos disponíveis no espelho: " + sistema.getGerenciadorIO().getDiscos().stream()
+                .filter(DiscoFisico::isDisponivel).mapToInt(DiscoFisico::quantidadeArquivos).max().orElse(0));
+        statusRaid();
     }
     private void status() {
         Disco disco = sistema.getDisco();
@@ -85,6 +136,7 @@ class Terminal {
         System.out.println("\nFragmentação interna: " + sistema.getFragmentacaoInterna() + " bytes");
         System.out.println("Fragmentação externa: 0 bytes");
         System.out.println("Necessidade de compactação: NÃO");
+        System.out.println("RAID 1 ativo: " + sistema.getGerenciadorIO().getDiscos().size() + " discos físicos simulados");
     }
     private long parseTamanho(String texto) {
         String valor = texto.toUpperCase();
@@ -98,9 +150,14 @@ class Terminal {
     private void exigir(String[] args, int quantidade) {
         if (args.length != quantidade) throw new IllegalArgumentException("Quantidade de argumentos inválida. Digite 'help'.");
     }
+    private int parseInteiro(String texto) {
+        try { return Integer.parseInt(texto); }
+        catch (NumberFormatException erro) { throw new IllegalArgumentException("Número de disco inválido: " + texto); }
+    }
     private void ajuda() {
         System.out.println("mkdir caminho | create caminho tamanho | ls [caminho] | tree [caminho] | cd caminho | pwd");
-        System.out.println("rm arquivo | rmdir diretorio-vazio | rename caminho novo-nome | cat arquivo | update arquivo tamanho | fs_status | exit");
+        System.out.println("rm arquivo | rmdir diretorio-vazio | rename caminho novo-nome | cat arquivo | update arquivo tamanho | fs_status");
+        System.out.println("io_queue | schedule | raid_status | fail_disk 1|2 | recover | exit");
         System.out.println("Tamanhos aceitos: bytes (B), KB ou MB.");
     }
 }

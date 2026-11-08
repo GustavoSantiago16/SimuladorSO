@@ -4,11 +4,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 class GerenciadorArquivos {
-    private final Disco disco;
+    private final GerenciadorIO gerenciadorIO;
     private final Diretorio raiz = new Diretorio("", null);
     private Diretorio atual = raiz;
 
-    GerenciadorArquivos(Disco disco) { this.disco = disco; }
+    GerenciadorArquivos(GerenciadorIO gerenciadorIO) { this.gerenciadorIO = gerenciadorIO; }
     String pwd() {
         if (atual == raiz) return "/";
         List<String> partes = new ArrayList<>();
@@ -27,9 +27,10 @@ class GerenciadorArquivos {
         String nome = nomeFinal(caminho); validarNome(nome);
         if (pai.getFilho(nome) != null) throw new IllegalArgumentException("Já existe um item com esse nome.");
         Arquivo arquivo = new Arquivo(nome, pai, tamanho);
-        List<Integer> blocos = disco.alocar(arquivo, quantidadeBlocos(tamanho));
+        List<Integer> blocos = gerenciadorIO.alocar(arquivo, quantidadeBlocos(tamanho));
         arquivo.getINode().definirBlocos(blocos);
         pai.adicionar(arquivo);
+        gerenciadorIO.escrever(arquivo);
     }
     List<NoSistema> listar(String caminho) { return List.copyOf(resolverDiretorio(caminho).getFilhos()); }
     Diretorio getRaiz() { return raiz; }
@@ -37,7 +38,7 @@ class GerenciadorArquivos {
     void rm(String caminho) {
         NoSistema no = resolverNo(caminho);
         if (no.isDiretorio()) throw new IllegalArgumentException("Use rmdir para remover diretórios.");
-        disco.liberar((Arquivo) no); no.getPai().remover(no.getNome());
+        gerenciadorIO.liberar((Arquivo) no); no.getPai().remover(no.getNome());
     }
     void rmdir(String caminho) {
         Diretorio diretorio = resolverDiretorio(caminho);
@@ -62,14 +63,15 @@ class GerenciadorArquivos {
         INode inode = arquivo.getINode();
         int necessarios = quantidadeBlocos(tamanho), atuais = inode.getBlocos().size();
         if (necessarios > atuais) {
-            List<Integer> novos = disco.alocar(arquivo, necessarios - atuais);
+            List<Integer> novos = gerenciadorIO.alocar(arquivo, necessarios - atuais);
             List<Integer> todos = new ArrayList<>(inode.getBlocos()); todos.addAll(novos); inode.definirBlocos(todos);
         } else if (necessarios < atuais) {
             List<Integer> todos = new ArrayList<>(inode.getBlocos());
-            disco.liberarNumeros(todos.subList(necessarios, atuais));
+            gerenciadorIO.liberarBlocos(arquivo, todos.subList(necessarios, atuais));
             inode.definirBlocos(todos.subList(0, necessarios));
         }
         inode.setTamanhoBytes(tamanho);
+        gerenciadorIO.escrever(arquivo);
     }
     private int quantidadeBlocos(long bytes) { return (int) ((bytes + Disco.TAMANHO_BLOCO - 1) / Disco.TAMANHO_BLOCO); }
     Diretorio resolverDiretorio(String caminho) {

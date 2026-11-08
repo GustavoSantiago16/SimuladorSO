@@ -7,6 +7,7 @@ class Bloco {
 
     Bloco(int numero) { this.numero = numero; }
     int getNumero() { return numero; }
+    int getTrilha() { return numero; }
     boolean isOcupado() { return ocupado; }
     Arquivo getProprietario() { return proprietario; }
     void ocupar(Arquivo arquivo) { proprietario = arquivo; ocupado = true; }

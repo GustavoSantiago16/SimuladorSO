@@ -4,10 +4,12 @@ import java.util.List;
 
 class SistemaArquivos {
     private final Disco disco = new Disco(64);
-    private final GerenciadorArquivos gerenciador = new GerenciadorArquivos(disco);
+    private final GerenciadorIO gerenciadorIO = new GerenciadorIO(disco);
+    private final GerenciadorArquivos gerenciador = new GerenciadorArquivos(gerenciadorIO);
 
     GerenciadorArquivos getGerenciador() { return gerenciador; }
     Disco getDisco() { return disco; }
+    GerenciadorIO getGerenciadorIO() { return gerenciadorIO; }
     long getFragmentacaoInterna() {
         long total = fragmentacao(gerenciador.getRaiz());
         return total;
