@@ -10,6 +10,7 @@ class SistemaArquivos {
     GerenciadorArquivos getGerenciador() { return gerenciador; }
     Disco getDisco() { return disco; }
     GerenciadorIO getGerenciadorIO() { return gerenciadorIO; }
+    List<Arquivo> todosArquivos() { return gerenciador.todosArquivos(); }
     long getFragmentacaoInterna() {
         long total = fragmentacao(gerenciador.getRaiz());
         return total;

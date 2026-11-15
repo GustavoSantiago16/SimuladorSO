@@ -1,21 +1,23 @@
 package simulador;
 
-import java.util.HashSet;
-import java.util.Set;
+import java.util.HashMap;
+import java.util.Map;
 
 class DiscoFisico {
     private final int numero;
     private boolean disponivel = true;
-    private final Set<Arquivo> arquivos = new HashSet<>();
+    private final Map<Arquivo, String> arquivos = new HashMap<>();
 
     DiscoFisico(int numero) { this.numero = numero; }
     int getNumero() { return numero; }
     boolean isDisponivel() { return disponivel; }
     int quantidadeArquivos() { return arquivos.size(); }
-    Set<Arquivo> arquivosDisponiveis() { return Set.copyOf(arquivos); }
+    Map<Arquivo, String> arquivosDisponiveis() { return Map.copyOf(arquivos); }
     void falhar() { disponivel = false; }
-    void recuperar(Set<Arquivo> espelho) { arquivos.clear(); arquivos.addAll(espelho); disponivel = true; }
-    void gravar(Arquivo arquivo) { if (disponivel) arquivos.add(arquivo); }
+    void recuperar(Map<Arquivo, String> espelho) { arquivos.clear(); arquivos.putAll(espelho); disponivel = true; }
+    void gravar(Arquivo arquivo, String conteudoCifrado) { if (disponivel) arquivos.put(arquivo, conteudoCifrado); }
     void remover(Arquivo arquivo) { arquivos.remove(arquivo); }
-    boolean contem(Arquivo arquivo) { return disponivel && arquivos.contains(arquivo); }
+    boolean contem(Arquivo arquivo) { return disponivel && arquivos.containsKey(arquivo); }
+    String ler(Arquivo arquivo) { return disponivel ? arquivos.get(arquivo) : null; }
+    String conteudoArmazenado(Arquivo arquivo) { return arquivos.get(arquivo); }
 }

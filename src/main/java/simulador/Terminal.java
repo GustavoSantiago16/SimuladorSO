@@ -7,6 +7,8 @@ import java.time.format.DateTimeFormatter;
 class Terminal {
     private final SistemaArquivos sistema;
     private final GerenciadorArquivos arquivos;
+    private final Seguranca seguranca = new Seguranca();
+    private final Antivirus antivirus = new Antivirus();
     private final Scanner scanner = new Scanner(System.in);
 
     Terminal(SistemaArquivos sistema) { this.sistema = sistema; arquivos = sistema.getGerenciador(); }
@@ -20,6 +22,7 @@ class Terminal {
             if (linha.equals("exit") || linha.equals("quit")) break;
             try { executarComando(linha); }
             catch (RuntimeException erro) { System.out.println("Erro: " + erro.getMessage()); }
+            finally { seguranca.finalizarComando(); }
         }
     }
     private void executarComando(String linha) {
@@ -27,37 +30,146 @@ class Terminal {
         String comando = args[0];
         switch (comando) {
             case "help" -> ajuda();
-            case "mkdir" -> { exigir(args, 2); arquivos.mkdir(args[1]); }
-            case "create" -> { exigir(args, 3); arquivos.create(args[1], parseTamanho(args[2])); }
-            case "ls" -> listar(args.length > 1 ? args[1] : ".");
+            case "login" -> { exigir(args, 3); seguranca.getUsuarios().autenticar(args[1], args[2]); System.out.println("Login efetuado: " + args[1]); }
+            case "logout" -> { seguranca.exigirSessao(); seguranca.getSessao().encerrar(); System.out.println("Sessão encerrada."); }
+            case "whoami" -> { Usuario u = seguranca.exigirSessao(); System.out.println(u.getNome() + " (" + u.getModoExecucao() + ")"); }
+            case "useradd" -> criarUsuario(args);
+            case "groupadd" -> criarGrupo(args);
+            case "passwd" -> alterarSenha(args);
+            case "mkdir" -> criarDiretorio(args);
+            case "create" -> criarArquivo(args);
+            case "ls" -> listar(args);
             case "tree" -> arvore(args.length > 1 ? args[1] : "/");
-            case "cd" -> { exigir(args, 2); arquivos.cd(args[1]); }
-            case "pwd" -> System.out.println(arquivos.pwd());
-            case "rm" -> { exigir(args, 2); arquivos.rm(args[1]); }
-            case "rmdir" -> { exigir(args, 2); arquivos.rmdir(args[1]); }
-            case "rename" -> { exigir(args, 3); arquivos.rename(args[1], args[2]); }
+            case "cd" -> mudarDiretorio(args);
+            case "pwd" -> { seguranca.exigirSessao(); System.out.println(arquivos.pwd()); }
+            case "rm" -> remover(args);
+            case "rmdir" -> removerDiretorio(args);
+            case "rename" -> renomear(args);
             case "cat" -> cat(args);
-            case "update" -> { exigir(args, 3); arquivos.update(args[1], parseTamanho(args[2])); }
-            case "fs_status" -> status();
-            case "io_queue" -> mostrarFilaIO();
-            case "schedule" -> escalonar();
-            case "raid_status" -> statusRaid();
-            case "fail_disk" -> {
-                exigir(args, 2);
-                int numeroDisco = parseInteiro(args[1]);
-                sistema.getGerenciadorIO().falharDisco(numeroDisco);
-                System.out.println("Disco " + numeroDisco + " marcado como indisponível.");
-            }
-            case "recover" -> recuperar();
+            case "update" -> atualizar(args);
+            case "chmod" -> chmod(args);
+            case "chown" -> chown(args);
+            case "chgrp" -> chgrp(args);
+            case "encrypt_file" -> criptografar(args);
+            case "decrypt_file" -> descriptografar(args);
+            case "antivirus_scan" -> verificarVirus();
+            case "fs_status" -> { seguranca.exigirSessao(); status(); }
+            case "io_queue" -> { seguranca.exigirSessao(); mostrarFilaIO(); }
+            case "schedule" -> { seguranca.exigirSessao(); escalonar(); }
+            case "raid_status" -> { seguranca.exigirSessao(); statusRaid(); }
+            case "fail_disk" -> { seguranca.exigirRoot(); exigir(args, 2); int n = parseInteiro(args[1]); sistema.getGerenciadorIO().falharDisco(n); System.out.println("Disco " + n + " marcado como indisponível."); }
+            case "recover" -> { seguranca.exigirRoot(); recuperar(); }
             default -> throw new IllegalArgumentException("Comando desconhecido. Digite 'help'.");
         }
     }
-    private void listar(String caminho) {
-        for (NoSistema no : arquivos.listar(caminho))
-            System.out.println(no.isDiretorio() ? no.getNome() + "/" : no.getNome() + " (" + sistema.formatarTamanho(((Arquivo) no).getINode().getTamanhoBytes()) + ")");
+    private void criarUsuario(String[] args) {
+        seguranca.exigirRoot(); exigir(args, 4);
+        seguranca.getUsuarios().criarUsuario(args[1], args[2], args[3]);
+        System.out.println("Usuário criado: " + args[1]);
+    }
+    private void criarGrupo(String[] args) {
+        seguranca.exigirRoot(); exigir(args, 2); seguranca.getUsuarios().criarGrupo(args[1]);
+        System.out.println("Grupo criado: " + args[1]);
+    }
+    private void alterarSenha(String[] args) {
+        Usuario atual = seguranca.exigirSessao();
+        if (args.length == 2) seguranca.getUsuarios().alterarSenha(atual.getNome(), args[1]);
+        else if (args.length == 3) { seguranca.exigirRoot(); seguranca.getUsuarios().alterarSenha(args[1], args[2]); }
+        else throw new IllegalArgumentException("Uso: passwd [usuario] nova_senha");
+        System.out.println("Senha alterada.");
+    }
+    private void criarDiretorio(String[] args) {
+        exigir(args, 2); Usuario u = seguranca.exigirSessao(); Diretorio pai = arquivos.diretorioPai(args[1]);
+        seguranca.exigirPermissao(pai, 3, "mkdir"); arquivos.mkdir(args[1], u);
+    }
+    private void criarArquivo(String[] args) {
+        exigir(args, 3); Usuario u = seguranca.exigirSessao(); Diretorio pai = arquivos.diretorioPai(args[1]);
+        seguranca.exigirPermissao(pai, 3, "create"); arquivos.create(args[1], parseTamanho(args[2]), u);
+        antivirus.registrar(arquivos.arquivo(args[1]));
+    }
+    private void mudarDiretorio(String[] args) {
+        exigir(args, 2); seguranca.exigirSessao(); Diretorio d = arquivos.resolverDiretorio(args[1]);
+        seguranca.exigirPermissao(d, 1, "cd"); arquivos.cd(args[1]);
+    }
+    private void remover(String[] args) {
+        exigir(args, 2); seguranca.exigirSessao(); Arquivo a = arquivos.arquivo(args[1]);
+        seguranca.exigirPermissao(arquivos.diretorioPai(args[1]), 3, "rm"); arquivos.rm(args[1]);
+    }
+    private void removerDiretorio(String[] args) {
+        exigir(args, 2); seguranca.exigirSessao(); seguranca.exigirPermissao(arquivos.diretorioPai(args[1]), 3, "rmdir"); arquivos.rmdir(args[1]);
+    }
+    private void renomear(String[] args) {
+        exigir(args, 3); seguranca.exigirSessao(); seguranca.exigirPermissao(arquivos.diretorioPai(args[1]), 3, "rename"); arquivos.rename(args[1], args[2]);
+    }
+    private void atualizar(String[] args) {
+        exigir(args, 3); seguranca.exigirSessao(); Arquivo a = arquivos.arquivo(args[1]); seguranca.exigirPermissao(a, 2, "update");
+        arquivos.update(args[1], parseTamanho(args[2])); antivirus.registrar(a);
+    }
+    private void chmod(String[] args) {
+        exigir(args, 3); Usuario u = seguranca.exigirSessao(); NoSistema no = resolverNo(args[1]);
+        if (!seguranca.getSessao().isRoot() && !no.getProprietario().equals(u.getNome())) throw new SecurityException("Somente o proprietário ou root pode alterar permissões.");
+        int modo;
+        try { modo = Integer.parseInt(args[2], 8); } catch (NumberFormatException erro) { throw new IllegalArgumentException("Use permissões octais, por exemplo 640."); }
+        if (modo < 0 || modo > 0777) throw new IllegalArgumentException("Permissões fora do intervalo 000 a 777.");
+        arquivos.chmod(args[1], modo);
+    }
+    private void chown(String[] args) {
+        seguranca.exigirRoot(); exigir(args, 3);
+        if (!seguranca.getUsuarios().existeUsuario(args[2])) throw new IllegalArgumentException("Usuário não encontrado.");
+        arquivos.chown(args[1], args[2]);
+    }
+    private void chgrp(String[] args) {
+        seguranca.exigirRoot(); exigir(args, 3);
+        if (seguranca.getUsuarios().grupo(args[2]) == null) throw new IllegalArgumentException("Grupo não encontrado.");
+        arquivos.chgrp(args[1], args[2]);
+    }
+    private void criptografar(String[] args) {
+        exigir(args, 2); seguranca.exigirSessao(); Arquivo a = arquivos.arquivo(args[1]); seguranca.exigirPermissao(a, 2, "encrypt_file");
+        a.setCriptografado(true); sistema.getGerenciadorIO().escrever(a);
+        System.out.println("Arquivo criptografado. Conteúdo no disco: " + sistema.getGerenciadorIO().conteudoArmazenado(a));
+    }
+    private void descriptografar(String[] args) {
+        exigir(args, 2); seguranca.exigirSessao(); Arquivo a = arquivos.arquivo(args[1]); seguranca.exigirPermissao(a, 2, "decrypt_file");
+        String texto = sistema.getGerenciadorIO().lerConteudo(a);
+        a.setCriptografado(false);
+        System.out.println("Conteúdo descriptografado: " + texto);
+        System.out.println("O disco mantém a cópia criptografada em repouso.");
+    }
+    private void verificarVirus() {
+        seguranca.exigirSessao(); seguranca.exigirRoot();
+        for (Arquivo arquivo : sistema.todosArquivos()) System.out.println((antivirus.verificar(arquivo) ? "OK" : "ALERTA") + " " + caminho(arquivo));
+    }
+    private NoSistema resolverNo(String caminho) {
+        return arquivos.resolverNo(caminho);
+    }
+    private String caminho(Arquivo arquivo) {
+        List<String> partes = new java.util.ArrayList<>();
+        for (NoSistema no = arquivo; no != null && no.getPai() != null; no = no.getPai()) partes.add(0, no.getNome());
+        return "/" + String.join("/", partes);
+    }
+    private String modoTexto(int modo) {
+        StringBuilder texto = new StringBuilder();
+        char[] bits = {'r', 'w', 'x'};
+        for (int shift : new int[]{6, 3, 0}) for (int bit : new int[]{4, 2, 1}) texto.append((modo >> shift & bit) != 0 ? bits[bit == 4 ? 0 : bit == 2 ? 1 : 2] : '-');
+        return texto.toString();
+    }
+    private void listar(String[] args) {
+        Usuario usuario = seguranca.exigirSessao();
+        boolean detalhado = args.length > 1 && args[1].equals("-l");
+        String caminho = args.length > 1 && !detalhado ? args[1] : args.length > 2 ? args[2] : ".";
+        Diretorio diretorio = arquivos.resolverDiretorio(caminho);
+        seguranca.exigirPermissao(diretorio, 4, "ls");
+        for (NoSistema no : diretorio.getFilhos()) {
+            if (detalhado) {
+                String tipo = no.isDiretorio() ? "d" : "-";
+                System.out.printf("%s%s %s %s %s%n", tipo, modoTexto(no.getPermissoes()), no.getProprietario(), no.getGrupo(), no.getNome());
+            } else System.out.println(no.isDiretorio() ? no.getNome() + "/" : no.getNome() + " (" + sistema.formatarTamanho(((Arquivo) no).getINode().getTamanhoBytes()) + ")");
+        }
     }
     private void arvore(String caminho) {
+        seguranca.exigirSessao();
         Diretorio raiz = caminho.equals("/") ? arquivos.getRaiz() : diretorio(caminho);
+        seguranca.exigirPermissao(raiz, 4, "tree");
         System.out.println(caminho.equals("/") ? "/" : raiz.getNome());
         imprimirArvore(raiz, "");
     }
@@ -79,10 +191,11 @@ class Terminal {
         }
     }
     private void cat(String[] args) {
-        exigir(args, 2); Arquivo arquivo = arquivos.arquivo(args[1]);
-        int discoOrigem = sistema.getGerenciadorIO().ler(arquivo);
-        System.out.println("Leitura atendida pelo disco " + discoOrigem + ".");
+        exigir(args, 2); seguranca.exigirSessao(); Arquivo arquivo = arquivos.arquivo(args[1]);
+        seguranca.exigirPermissao(arquivo, 4, "cat");
+        String conteudo = sistema.getGerenciadorIO().lerConteudo(arquivo);
         System.out.println("[Conteúdo simulado de " + arquivo.getNome() + "; tamanho " + sistema.formatarTamanho(arquivo.getINode().getTamanhoBytes()) + "]");
+        System.out.println(conteudo);
     }
     private void mostrarFilaIO() {
         List<RequisicaoIO> fila = sistema.getGerenciadorIO().getFila();

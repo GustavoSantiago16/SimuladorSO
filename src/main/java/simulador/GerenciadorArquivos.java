@@ -21,6 +21,13 @@ class GerenciadorArquivos {
         validarNome(nome);
         if (!pai.adicionar(new Diretorio(nome, pai))) throw new IllegalArgumentException("Já existe um item com esse nome.");
     }
+    void mkdir(String caminho, Usuario usuario) {
+        Diretorio pai = resolverDiretorio(paiDo(caminho));
+        String nome = nomeFinal(caminho); validarNome(nome);
+        Diretorio novo = new Diretorio(nome, pai);
+        novo.setAcesso(usuario.getNome(), usuario.getGrupo().getNome(), 0755);
+        if (!pai.adicionar(novo)) throw new IllegalArgumentException("Já existe um item com esse nome.");
+    }
     void create(String caminho, long tamanho) {
         if (tamanho < 0) throw new IllegalArgumentException("O tamanho não pode ser negativo.");
         Diretorio pai = resolverDiretorio(paiDo(caminho));
@@ -30,6 +37,12 @@ class GerenciadorArquivos {
         List<Integer> blocos = gerenciadorIO.alocar(arquivo, quantidadeBlocos(tamanho));
         arquivo.getINode().definirBlocos(blocos);
         pai.adicionar(arquivo);
+        gerenciadorIO.escrever(arquivo);
+    }
+    void create(String caminho, long tamanho, Usuario usuario) {
+        create(caminho, tamanho);
+        Arquivo arquivo = arquivo(caminho);
+        arquivo.setAcesso(usuario.getNome(), usuario.getGrupo().getNome(), 0644);
         gerenciadorIO.escrever(arquivo);
     }
     List<NoSistema> listar(String caminho) { return List.copyOf(resolverDiretorio(caminho).getFilhos()); }
@@ -51,6 +64,13 @@ class GerenciadorArquivos {
         NoSistema no = resolverNo(caminho); validarNome(novoNome);
         if (no.getPai().getFilho(novoNome) != null) throw new IllegalArgumentException("Já existe um item com esse nome.");
         no.getPai().renomearFilho(no.getNome(), novoNome, no);
+    }
+    void chmod(String caminho, int permissoes) { resolverNo(caminho).setAcesso(resolverNo(caminho).getProprietario(), resolverNo(caminho).getGrupo(), permissoes); }
+    void chown(String caminho, String proprietario) { NoSistema no = resolverNo(caminho); no.setAcesso(proprietario, no.getGrupo(), no.getPermissoes()); }
+    void chgrp(String caminho, String grupo) { NoSistema no = resolverNo(caminho); no.setAcesso(no.getProprietario(), grupo, no.getPermissoes()); }
+    List<Arquivo> todosArquivos() { List<Arquivo> resultado = new ArrayList<>(); coletar(raiz, resultado); return resultado; }
+    private void coletar(Diretorio diretorio, List<Arquivo> resultado) {
+        for (NoSistema no : diretorio.getFilhos()) if (no instanceof Arquivo arquivo) resultado.add(arquivo); else coletar((Diretorio) no, resultado);
     }
     Arquivo arquivo(String caminho) {
         NoSistema no = resolverNo(caminho);
@@ -79,7 +99,8 @@ class GerenciadorArquivos {
         if (!no.isDiretorio()) throw new IllegalArgumentException("O caminho não indica um diretório.");
         return (Diretorio) no;
     }
-    private NoSistema resolverNo(String caminho) {
+    Diretorio diretorioPai(String caminho) { return resolverDiretorio(paiDo(caminho)); }
+    NoSistema resolverNo(String caminho) {
         if (caminho == null || caminho.isBlank() || caminho.equals(".")) return atual;
         Diretorio base = caminho.startsWith("/") ? raiz : atual;
         String[] partes = caminho.split("/");

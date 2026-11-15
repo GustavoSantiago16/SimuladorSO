@@ -4,19 +4,23 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
-import java.util.Set;
 
 class GerenciadorIO {
     private final Disco disco;
     private final Deque<RequisicaoIO> fila = new ArrayDeque<>();
     private final List<DiscoFisico> discos = List.of(new DiscoFisico(1), new DiscoFisico(2));
     private final EscalonadorFCFS escalonador = new EscalonadorFCFS();
+    private final Criptografia criptografia = new Criptografia();
     private int posicaoCabeca = EscalonadorFCFS.POSICAO_INICIAL;
 
     GerenciadorIO(Disco disco) { this.disco = disco; }
     List<RequisicaoIO> getFila() { return List.copyOf(fila); }
     int getPosicaoCabeca() { return posicaoCabeca; }
     List<DiscoFisico> getDiscos() { return discos; }
+    String conteudoArmazenado(Arquivo arquivo) {
+        return discos.stream().filter(DiscoFisico::isDisponivel).map(d -> d.conteudoArmazenado(arquivo))
+                .filter(java.util.Objects::nonNull).findFirst().orElse("indisponível");
+    }
 
     List<Integer> alocar(Arquivo arquivo, int quantidade) {
         exigirDiscoDisponivel();
@@ -45,6 +49,12 @@ class GerenciadorIO {
         registrar(TipoRequisicaoIO.LEITURA, arquivo, trilhaArquivo(arquivo), arquivo.getINode().getTamanhoBytes());
         return origem.getNumero();
     }
+    String lerConteudo(Arquivo arquivo) {
+        DiscoFisico origem = discos.stream().filter(d -> d.contem(arquivo)).findFirst()
+                .orElseThrow(() -> new IllegalStateException("Arquivo indisponível nos discos RAID."));
+        registrar(TipoRequisicaoIO.LEITURA, arquivo, trilhaArquivo(arquivo), arquivo.getINode().getTamanhoBytes());
+        return criptografia.descriptografar(origem.ler(arquivo));
+    }
     EscalonadorFCFS.Resultado escalonar() {
         List<RequisicaoIO> pendentes = new ArrayList<>(fila);
         EscalonadorFCFS.Resultado resultado = escalonador.escalonar(pendentes, posicaoCabeca);
@@ -54,7 +64,7 @@ class GerenciadorIO {
     }
     void falharDisco(int numero) { buscarDisco(numero).falhar(); }
     int recuperarDiscos() {
-        Set<Arquivo> espelho = discos.stream().filter(DiscoFisico::isDisponivel)
+        var espelho = discos.stream().filter(DiscoFisico::isDisponivel)
                 .findFirst().orElseThrow(() -> new IllegalStateException("Nenhum disco disponível para recuperar o espelho."))
                 .arquivosDisponiveis();
         int recuperados = 0;
@@ -63,7 +73,10 @@ class GerenciadorIO {
         }
         return recuperados;
     }
-    private void espelhar(Arquivo arquivo) { discos.stream().filter(DiscoFisico::isDisponivel).forEach(d -> d.gravar(arquivo)); }
+    private void espelhar(Arquivo arquivo) {
+        String cifrado = criptografia.criptografar(arquivo.getConteudo());
+        discos.stream().filter(DiscoFisico::isDisponivel).forEach(d -> d.gravar(arquivo, cifrado));
+    }
     private int trilhaArquivo(Arquivo arquivo) {
         List<Integer> blocos = arquivo.getINode().getBlocos();
         return blocos.isEmpty() ? posicaoCabeca : disco.getBlocos().get(blocos.get(0)).getTrilha();
