@@ -9,6 +9,7 @@ class Terminal {
     private final GerenciadorArquivos arquivos;
     private final Seguranca seguranca = new Seguranca();
     private final Antivirus antivirus = new Antivirus();
+    private final GerenciadorMemoria memoria = new GerenciadorMemoria();
     private final Scanner scanner = new Scanner(System.in);
 
     Terminal(SistemaArquivos sistema) { this.sistema = sistema; arquivos = sistema.getGerenciador(); }
@@ -59,6 +60,13 @@ class Terminal {
             case "raid_status" -> { seguranca.exigirSessao(); statusRaid(); }
             case "fail_disk" -> { seguranca.exigirRoot(); exigir(args, 2); int n = parseInteiro(args[1]); sistema.getGerenciadorIO().falharDisco(n); System.out.println("Disco " + n + " marcado como indisponível."); }
             case "recover" -> { seguranca.exigirRoot(); recuperar(); }
+            case "create_process" -> criarProcesso(args);
+            case "terminate_process" -> { seguranca.exigirSessao(); exigir(args, 2); memoria.terminarProcesso(args[1]); }
+            case "memory_status" -> memoryStatus(args);
+            case "memory_compact" -> compactarMemoria(args);
+            case "translate_address" -> traduzirEndereco(args);
+            case "execute_step" -> executarPasso(args);
+            case "ram_status" -> { seguranca.exigirSessao(); exigir(args, 1); memoria.statusRam(); }
             default -> throw new IllegalArgumentException("Comando desconhecido. Digite 'help'.");
         }
     }
@@ -138,6 +146,37 @@ class Terminal {
     private void verificarVirus() {
         seguranca.exigirSessao(); seguranca.exigirRoot();
         for (Arquivo arquivo : sistema.todosArquivos()) System.out.println((antivirus.verificar(arquivo) ? "OK" : "ALERTA") + " " + caminho(arquivo));
+    }
+    private void criarProcesso(String[] args) {
+        seguranca.exigirSessao();
+        if (args.length < 3 || args.length > 4) throw new IllegalArgumentException("Uso: create_process pid tamanho [reserved|dynamic]");
+        boolean reservado = args.length == 4 && args[3].equalsIgnoreCase("reserved");
+        if (args.length == 4 && !reservado && !args[3].equalsIgnoreCase("dynamic")) throw new IllegalArgumentException("Modo deve ser reserved ou dynamic.");
+        memoria.criarProcesso(args[1], parseTamanho(args[2]), reservado);
+    }
+    private void memoryStatus(String[] args) {
+        seguranca.exigirSessao();
+        if (args.length == 1) memoria.statusMemoria();
+        else if (args.length == 2 && args[1].equals("--reserved")) memoria.statusReservado();
+        else throw new IllegalArgumentException("Uso: memory_status [--reserved]");
+    }
+    private void compactarMemoria(String[] args) {
+        seguranca.exigirSessao(); exigir(args, 2);
+        if (!args[1].equals("--reserved")) throw new IllegalArgumentException("Uso: memory_compact --reserved");
+        memoria.compactarReservado();
+    }
+    private void traduzirEndereco(String[] args) {
+        seguranca.exigirSessao(); exigir(args, 3);
+        System.out.println(memoria.traduzir(args[1], parseEndereco(args[2])));
+    }
+    private void executarPasso(String[] args) {
+        seguranca.exigirSessao();
+        if (args.length < 2 || args.length > 3) throw new IllegalArgumentException("Uso: execute_step pid [endereço_virtual]");
+        memoria.executarPasso(args[1], args.length == 3 ? parseEndereco(args[2]) : null);
+    }
+    private long parseEndereco(String texto) {
+        try { return Long.parseLong(texto); }
+        catch (NumberFormatException erro) { throw new IllegalArgumentException("Endereço inválido: " + texto); }
     }
     private NoSistema resolverNo(String caminho) {
         return arquivos.resolverNo(caminho);
@@ -271,6 +310,8 @@ class Terminal {
         System.out.println("mkdir caminho | create caminho tamanho | ls [caminho] | tree [caminho] | cd caminho | pwd");
         System.out.println("rm arquivo | rmdir diretorio-vazio | rename caminho novo-nome | cat arquivo | update arquivo tamanho | fs_status");
         System.out.println("io_queue | schedule | raid_status | fail_disk 1|2 | recover | exit");
+        System.out.println("create_process pid tamanho [reserved|dynamic] | terminate_process pid | memory_status [--reserved] | memory_compact --reserved");
+        System.out.println("translate_address pid endereço | execute_step pid [endereço] | ram_status");
         System.out.println("Tamanhos aceitos: bytes (B), KB ou MB.");
     }
 }

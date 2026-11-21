@@ -68,3 +68,11 @@ analisa os arquivos do sistema comparando seus hashes de segurança e identifica
 Exemplo: `login root root`, `groupadd alunos`, `useradd gustavo senha alunos`, `mkdir /home`, `chmod /home 777`, `logout`, `login gustavo senha`, `create /home/nota.txt 4KB`, `encrypt_file /home/nota.txt`, `cat /home/nota.txt`.
 
 Tamanhos aceitos: bytes, `KB` e `MB`; por exemplo, `create /home/teste.txt 10KB`. 
+
+## Etapa 4 - Gerenciamento de Memória
+
+A simulação de memória usa área reservada de 64 KB (8 KB reservados ao kernel), RAM dinâmica paginada de 32 KB e swap de 128 KB. O tamanho de página e quadro é 4 KB. Processos usam a área dinâmica por padrão ou podem solicitar alocação contígua com o modo `reserved`.
+
+Comandos: `create_process pid tamanho [reserved|dynamic]`, `terminate_process pid`, `memory_status [--reserved]`, `memory_compact --reserved`, `translate_address pid endereço`, `execute_step pid [endereço]` e `ram_status`. Endereços são inteiros em bytes. A área dinâmica usa carregamento sob demanda e substituição LRU.
+
+Exemplo: `login root root`, `create_process p1 20KB dynamic`, `translate_address p1 0`, `translate_address p1 4096`, `execute_step p1`, `ram_status`, `create_process p2 12KB reserved`, `memory_status --reserved`, `memory_compact --reserved`, `terminate_process p1`.
