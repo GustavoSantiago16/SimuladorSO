@@ -10,21 +10,15 @@ class Terminal {
     private final Seguranca seguranca = new Seguranca();
     private final Antivirus antivirus = new Antivirus();
     private final GerenciadorMemoria memoria = new GerenciadorMemoria();
+    private final GerenciadorProcessos processos = new GerenciadorProcessos(memoria);
     private final Scanner scanner = new Scanner(System.in);
 
     Terminal(SistemaArquivos sistema) { this.sistema = sistema; arquivos = sistema.getGerenciador(); }
-    void executar() {
-        System.out.println("Simulador de Sistema de Arquivos. Digite 'help' para comandos ou 'exit' para sair.");
-        while (true) {
-            System.out.print(arquivos.pwd() + "> ");
-            if (!scanner.hasNextLine()) break;
-            String linha = scanner.nextLine().trim();
-            if (linha.isEmpty()) continue;
-            if (linha.equals("exit") || linha.equals("quit")) break;
-            try { executarComando(linha); }
-            catch (RuntimeException erro) { System.out.println("Erro: " + erro.getMessage()); }
-            finally { seguranca.finalizarComando(); }
-        }
+    Scanner getScanner() { return scanner; }
+    String estadoSessao() {
+        Usuario usuario = seguranca.getSessao().getUsuario();
+        if (usuario == null) return "Usuário: não autenticado";
+        return "Usuário: " + usuario.getNome() + "\nModo: " + usuario.getModoExecucao();
     }
     private void executarComando(String linha) {
         String[] args = linha.split("\\s+");
@@ -56,19 +50,31 @@ class Terminal {
             case "antivirus_scan" -> verificarVirus();
             case "fs_status" -> { seguranca.exigirSessao(); status(); }
             case "io_queue" -> { seguranca.exigirSessao(); mostrarFilaIO(); }
-            case "schedule" -> { seguranca.exigirSessao(); escalonar(); }
+            case "schedule" -> { seguranca.exigirSessao(); if (args.length == 1) escalonar(); else { exigir(args, 2); processos.configurarQuantum(parseInteiro(args[1])); System.out.println("Quantum configurado: " + args[1]); } }
             case "raid_status" -> { seguranca.exigirSessao(); statusRaid(); }
             case "fail_disk" -> { seguranca.exigirRoot(); exigir(args, 2); int n = parseInteiro(args[1]); sistema.getGerenciadorIO().falharDisco(n); System.out.println("Disco " + n + " marcado como indisponível."); }
             case "recover" -> { seguranca.exigirRoot(); recuperar(); }
             case "create_process" -> criarProcesso(args);
-            case "terminate_process" -> { seguranca.exigirSessao(); exigir(args, 2); memoria.terminarProcesso(args[1]); }
+            case "terminate_process" -> { seguranca.exigirSessao(); exigir(args, 2); if (processos.possui(args[1])) processos.terminar(args[1]); else memoria.terminarProcesso(args[1]); }
             case "memory_status" -> memoryStatus(args);
             case "memory_compact" -> compactarMemoria(args);
             case "translate_address" -> traduzirEndereco(args);
             case "execute_step" -> executarPasso(args);
             case "ram_status" -> { seguranca.exigirSessao(); exigir(args, 1); memoria.statusRam(); }
+            case "run" -> executarProcessos(args);
+            case "metrics" -> { seguranca.exigirSessao(); exigir(args, 1); processos.metricas(); }
+            case "process_list" -> { seguranca.exigirSessao(); exigir(args, 1); processos.mostrarProcessos(); }
+            case "process_queues" -> { seguranca.exigirSessao(); exigir(args, 1); processos.mostrarFilas(); }
+            case "mutex_create" -> { seguranca.exigirSessao(); exigir(args, 2); processos.criarMutex(args[1]); }
+            case "mutex_lock" -> { seguranca.exigirSessao(); exigir(args, 3); processos.lock(args[1], args[2]); }
+            case "mutex_unlock" -> { seguranca.exigirSessao(); exigir(args, 3); processos.unlock(args[1], args[2]); }
             default -> throw new IllegalArgumentException("Comando desconhecido. Digite 'help'.");
         }
+    }
+    void executarComandoDoMenu(String linha) {
+        try { executarComando(linha); }
+        catch (RuntimeException erro) { System.out.println("Erro: " + erro.getMessage()); }
+        finally { seguranca.finalizarComando(); }
     }
     private void criarUsuario(String[] args) {
         seguranca.exigirRoot(); exigir(args, 4);
@@ -93,7 +99,9 @@ class Terminal {
     private void criarArquivo(String[] args) {
         exigir(args, 3); Usuario u = seguranca.exigirSessao(); Diretorio pai = arquivos.diretorioPai(args[1]);
         seguranca.exigirPermissao(pai, 3, "create"); arquivos.create(args[1], parseTamanho(args[2]), u);
-        antivirus.registrar(arquivos.arquivo(args[1]));
+        Arquivo arquivo = arquivos.arquivo(args[1]);
+        antivirus.registrar(arquivo);
+        System.out.println("Arquivo criado com sucesso: " + arquivo.getNome());
     }
     private void mudarDiretorio(String[] args) {
         exigir(args, 2); seguranca.exigirSessao(); Diretorio d = arquivos.resolverDiretorio(args[1]);
@@ -149,10 +157,20 @@ class Terminal {
     }
     private void criarProcesso(String[] args) {
         seguranca.exigirSessao();
-        if (args.length < 3 || args.length > 4) throw new IllegalArgumentException("Uso: create_process pid tamanho [reserved|dynamic]");
-        boolean reservado = args.length == 4 && args[3].equalsIgnoreCase("reserved");
-        if (args.length == 4 && !reservado && !args[3].equalsIgnoreCase("dynamic")) throw new IllegalArgumentException("Modo deve ser reserved ou dynamic.");
-        memoria.criarProcesso(args[1], parseTamanho(args[2]), reservado);
+        if (args.length == 3 || args.length == 4 && (args[3].equalsIgnoreCase("reserved") || args[3].equalsIgnoreCase("dynamic"))) {
+            boolean reservado = args.length == 4 && args[3].equalsIgnoreCase("reserved");
+            memoria.criarProcesso(args[1], parseTamanho(args[2]), reservado);
+            return;
+        }
+        if (args.length < 5 || args.length > 8) throw new IllegalArgumentException("Uso: create_process nome burst prioridade tipo [syscall instante duração|syscall random]");
+        Syscall syscall = null;
+        if (args.length > 5) {
+            if (!args[5].equalsIgnoreCase("syscall")) throw new IllegalArgumentException("Use syscall para configurar o bloqueio.");
+            if (args.length == 7 && args[6].equalsIgnoreCase("random")) syscall = Syscall.aleatoria(parseInteiro(args[2]));
+            else if (args.length == 8) syscall = new Syscall(parseInteiro(args[6]), parseInteiro(args[7]));
+            else throw new IllegalArgumentException("Uso: create_process nome burst prioridade tipo syscall instante duração ou syscall random");
+        }
+        processos.criar(args[1], parseInteiro(args[2]), parseInteiro(args[3]), args[4], syscall);
     }
     private void memoryStatus(String[] args) {
         seguranca.exigirSessao();
@@ -173,6 +191,11 @@ class Terminal {
         seguranca.exigirSessao();
         if (args.length < 2 || args.length > 3) throw new IllegalArgumentException("Uso: execute_step pid [endereço_virtual]");
         memoria.executarPasso(args[1], args.length == 3 ? parseEndereco(args[2]) : null);
+    }
+    private void executarProcessos(String[] args) {
+        seguranca.exigirSessao();
+        if (args.length == 1) processos.executar(null);
+        else { exigir(args, 2); processos.executar(parseInteiro(args[1])); }
     }
     private long parseEndereco(String texto) {
         try { return Long.parseLong(texto); }
@@ -312,6 +335,8 @@ class Terminal {
         System.out.println("io_queue | schedule | raid_status | fail_disk 1|2 | recover | exit");
         System.out.println("create_process pid tamanho [reserved|dynamic] | terminate_process pid | memory_status [--reserved] | memory_compact --reserved");
         System.out.println("translate_address pid endereço | execute_step pid [endereço] | ram_status");
+        System.out.println("create_process nome burst prioridade tipo [syscall instante duração|syscall random] | schedule quantum | run [passos]");
+        System.out.println("process_list | process_queues | metrics | mutex_create nome | mutex_lock pid mutex | mutex_unlock pid mutex");
         System.out.println("Tamanhos aceitos: bytes (B), KB ou MB.");
     }
 }

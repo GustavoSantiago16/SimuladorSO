@@ -13,7 +13,8 @@ class GerenciadorArquivos {
         if (atual == raiz) return "/";
         List<String> partes = new ArrayList<>();
         for (Diretorio d = atual; d != raiz; d = d.getPai()) partes.add(0, d.getNome());
-        return "/" + String.join("/", partes);
+        String caminho = String.join("/", partes);
+        return isCaminhoWindowsAbsoluto(caminho) ? caminho : "/" + caminho;
     }
     void mkdir(String caminho) {
         Diretorio pai = resolverDiretorio(paiDo(caminho));
@@ -43,7 +44,6 @@ class GerenciadorArquivos {
         create(caminho, tamanho);
         Arquivo arquivo = arquivo(caminho);
         arquivo.setAcesso(usuario.getNome(), usuario.getGrupo().getNome(), 0644);
-        gerenciadorIO.escrever(arquivo);
     }
     List<NoSistema> listar(String caminho) { return List.copyOf(resolverDiretorio(caminho).getFilhos()); }
     Diretorio getRaiz() { return raiz; }
@@ -101,8 +101,9 @@ class GerenciadorArquivos {
     }
     Diretorio diretorioPai(String caminho) { return resolverDiretorio(paiDo(caminho)); }
     NoSistema resolverNo(String caminho) {
+        caminho = normalizarCaminho(caminho);
         if (caminho == null || caminho.isBlank() || caminho.equals(".")) return atual;
-        Diretorio base = caminho.startsWith("/") ? raiz : atual;
+        Diretorio base = caminho.startsWith("/") || isCaminhoWindowsAbsoluto(caminho) ? raiz : atual;
         String[] partes = caminho.split("/");
         NoSistema no = base;
         for (int i = 0; i < partes.length; i++) {
@@ -116,12 +117,24 @@ class GerenciadorArquivos {
         return no;
     }
     private String paiDo(String caminho) {
+        caminho = normalizarCaminho(caminho);
         int corte = caminho.lastIndexOf('/');
         return corte < 0 ? "." : (corte == 0 ? "/" : caminho.substring(0, corte));
     }
     private String nomeFinal(String caminho) {
-        String limpo = caminho.endsWith("/") && caminho.length() > 1 ? caminho.substring(0, caminho.length() - 1) : caminho;
+        String limpo = normalizarCaminho(caminho);
+        limpo = limpo.endsWith("/") && limpo.length() > 1 ? limpo.substring(0, limpo.length() - 1) : limpo;
         int corte = limpo.lastIndexOf('/'); return corte < 0 ? limpo : limpo.substring(corte + 1);
+    }
+    private String normalizarCaminho(String caminho) {
+        if (caminho == null) return null;
+        String normalizado = caminho.replace('\\', '/');
+        while (normalizado.length() > 1 && normalizado.endsWith("/"))
+            normalizado = normalizado.substring(0, normalizado.length() - 1);
+        return normalizado;
+    }
+    private boolean isCaminhoWindowsAbsoluto(String caminho) {
+        return caminho.matches("^[a-zA-Z]:($|/.*)");
     }
     private void validarNome(String nome) {
         if (nome.isBlank() || nome.equals(".") || nome.equals("..") || nome.contains("/")) throw new IllegalArgumentException("Nome inválido.");
